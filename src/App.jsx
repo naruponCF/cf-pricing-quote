@@ -8,7 +8,7 @@ import TemplatesModal from './components/TemplatesModal.jsx';
 import ExportModal from './components/ExportModal.jsx';
 import { calcLineItem, calcTotals } from './utils/pricing.js';
 import { saveLastQuote, loadLastQuote, generateId } from './utils/storage.js';
-import { getSkuById } from './data/skuCatalog.js';
+import { getSkuById, getChildSkus, checkDependencies } from './data/skuCatalog.js';
 import { CURRENCIES } from './data/channelConfig.js';
 
 const DEFAULT_CONFIG = {
@@ -33,10 +33,9 @@ export default function App() {
     if (!saved?.items) return [];
     return saved.items.map(it => ({ ...it, sku: getSkuById(it.skuId) }));
   });
-  const [modal, setModal] = useState(null); // 'sku' | 'templates' | 'export'
+  const [modal, setModal] = useState(null);
   const [toast, setToast] = useState(null);
 
-  // Auto-save
   useEffect(() => {
     const t = setTimeout(() => {
       saveLastQuote({ quote, config, items: items.map(it => ({ ...it, sku: undefined, skuId: it.sku?.id })) });
@@ -46,21 +45,41 @@ export default function App() {
 
   const showToast = (msg) => { setToast(msg); setTimeout(() => setToast(null), 2500); };
 
-  // Computed line items with pricing
   const calcItems = useMemo(() => items.map(it => calcLineItem(it, config)), [items, config]);
   const totals = useMemo(() => calcTotals(calcItems), [calcItems]);
 
+  // Add a single SKU
   const addSku = useCallback((sku) => {
     setItems(prev => [...prev, { id: generateId(), sku, skuId: sku.id, qty: 1, customListPrice: null, hasExcess: false, excessQty: 0, excessListPrice: null }]);
   }, []);
+
+  // Add a parent SKU + all its children automatically
+  const addSkuFamily = useCallback((parentSku) => {
+    const children = getChildSkus(parentSku.id);
+    const newItems = [
+      { id: generateId(), sku: parentSku, skuId: parentSku.id, qty: 1, customListPrice: null, hasExcess: false, excessQty: 0, excessListPrice: null },
+      ...children.map(child => ({ id: generateId(), sku: child, skuId: child.id, qty: 1, customListPrice: null, hasExcess: false, excessQty: 0, excessListPrice: null })),
+    ];
+    setItems(prev => [...prev, ...newItems]);
+    showToast(parentSku.name + ' added' + (children.length > 0 ? ' with ' + children.length + ' child SKUs' : ''));
+  }, [showToast]);
 
   const updateItem = useCallback((id, patch) => {
     setItems(prev => prev.map(it => it.id === id ? { ...it, ...patch } : it));
   }, []);
 
   const removeItem = useCallback((id) => {
-    setItems(prev => prev.filter(it => it.id !== id));
-  }, []);
+    setItems(prev => {
+      const item = prev.find(it => it.id === id);
+      if (!item) return prev;
+      // If removing a parent, also remove its children
+      if (item.sku && !item.sku.parentId) {
+        const childIds = getChildSkus(item.sku.id).map(c => c.id);
+        return prev.filter(it => it.id !== id && !childIds.includes(it.sku?.id));
+      }
+      return prev.filter(it => it.id !== id);
+    });
+  }, [showToast]);
 
   const loadTemplate = (tpl) => {
     setQuote(tpl.quote || quote);
@@ -95,15 +114,12 @@ export default function App() {
       </header>
 
       <div className="main">
-        {/* ── Sidebar ── */}
         <aside className="sidebar">
           <QuoteConfig config={config} onChange={setConfig} />
           {calcItems.length > 0 && <SummaryPanel totals={totals} config={config} currency={quote.currency} />}
         </aside>
 
-        {/* ── Main content ── */}
         <main className="content">
-          {/* Quote header form */}
           <div className="card">
             <div className="card-header">
               <h2>Quote details</h2>
@@ -140,7 +156,6 @@ export default function App() {
             </div>
           </div>
 
-          {/* Line items */}
           <LineItemsTable
             calcItems={calcItems}
             config={config}
@@ -152,11 +167,11 @@ export default function App() {
         </main>
       </div>
 
-      {/* ── Modals ── */}
       {modal === 'sku' && (
         <SKUPickerModal
           addedIds={addedIds}
           onAdd={sku => { addSku(sku); showToast(sku.name + ' added'); }}
+          onAddFamily={addSkuFamily}
           onClose={() => setModal(null)}
         />
       )}

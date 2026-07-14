@@ -1,5 +1,6 @@
 import React from 'react';
 import { getCurrency } from '../data/channelConfig.js';
+import { getChildSkus, checkDependencies, getSkuById } from '../data/skuCatalog.js';
 
 function C(n, sym, rate) {
   if (n == null || isNaN(n)) return '—';
@@ -16,20 +17,30 @@ export default function LineItemsTable({ calcItems, config, currency, onUpdate, 
 
   const upd = (id, key, val) => onUpdate(id, { [key]: val });
 
-  if (calcItems.length === 0) {
-    return (
-      <div className="card">
-        <div className="card-header"><h2>Line items</h2>
-          <button className="btn btn-primary btn-sm" onClick={onAddSKU}>+ Add SKU</button>
-        </div>
-        <div className="empty-state" style={{ padding: 48 }}>
-          <div style={{ fontSize: 32 }}>📋</div>
-          <p>No SKUs added yet. Click <strong>Add SKU</strong> to start building your quote.</p>
-        </div>
-      </div>
-    );
-  }
+  // Group items: parents with their children
+  const allAddedIds = calcItems.map(it => it.sku?.id).filter(Boolean);
+  const parentItems = calcItems.filter(it => !it.sku?.parentId);
+  const childItemsByParent = {};
+  calcItems.forEach(it => {
+    const pid = it.sku?.parentId;
+    if (pid) {
+      if (!childItemsByParent[pid]) childItemsByParent[pid] = [];
+      childItemsByParent[pid].push(it);
+    }
+  });
 
+  // Check for dependency violations
+  const depWarnings = [];
+  calcItems.forEach(it => {
+    if (it.sku?.requires) {
+      const deps = checkDependencies(it.sku.id, allAddedIds);
+      if (!deps.ok) {
+        depWarnings.push({ sku: it.sku, missing: deps.missing });
+      }
+    }
+  });
+
+  // Totals
   const totals = calcItems.reduce((acc, it) => {
     acc.list += it.totalList || 0;
     acc.endCust += it.endCustomerPrice || 0;
@@ -48,19 +59,126 @@ export default function LineItemsTable({ calcItems, config, currency, onUpdate, 
     return acc;
   }, { list: 0, endCust: 0, invoice: 0, resBuy: 0, distBuy: 0, cfRev: 0 });
 
+  const numCols = 5 + (config.resellerUpliftPct > 0 ? 1 : 0) + (isReseller ? 2 : 0) + (isDist ? 2 : 0) + 1;
+
+  const renderRow = (it, isChild = false) => (
+    <tr className={isChild ? 'child-row' : ''} style={isChild ? { background: '#fafafa' } : {}}>
+      <td style={{ paddingLeft: isChild ? 28 : 10 }}>
+        {isChild && <span style={{ color: 'var(--text-3)', marginRight: 4 }}>↳</span>}
+        <div style={{ fontWeight: isChild ? 400 : 600, fontSize: 13 }}>{it.sku?.name || it.customName || '—'}</div>
+        <div style={{ fontSize: 11, color: 'var(--text-3)' }}>{it.sku?.id}</div>
+        {it.sku?.skuType && <span style={{ fontSize: 10, color: 'var(--text-3)', background: 'var(--bg)', padding: '1px 5px', borderRadius: 3, display: 'inline-block', marginTop: 2 }}>{it.sku.skuType}</span>}
+      </td>
+      <td className="muted">{it.sku?.unit}</td>
+      <td>
+        <input className="tbl-input" type="number" min="0" step="1" value={it.qty}
+          onChange={e => upd(it.id, 'qty', parseFloat(e.target.value) || 0)}
+          style={{ width: 60, textAlign: 'right' }} />
+      </td>
+      <td className="num">
+        <input className="tbl-input" type="number" min="0" step="1"
+          value={it.customListPrice ?? it.sku?.listPrice ?? ''}
+          onChange={e => upd(it.id, 'customListPrice', e.target.value === '' ? null : parseFloat(e.target.value))}
+          style={{ width: 90, textAlign: 'right' }} />
+      </td>
+      <td className="num">{C(it.totalList, sym, rate)}</td>
+      <td className="num">{C(it.endCustomerPrice, sym, rate)}</td>
+      {config.resellerUpliftPct > 0 && <td className="num cf-orange">{C(it.finalInvoicePrice, sym, rate)}</td>}
+      {isReseller && <td className="num">{C(it.resellerBuyPrice, sym, rate)}</td>}
+      {isReseller && <td className="num green">{Pct(it.resellerMarginPct)}</td>}
+      {isDist && <td className="num">{C(it.distributorBuyPrice, sym, rate)}</td>}
+      {isDist && <td className="num green">{Pct(it.distributorMarginPct)}</td>}
+      <td className="num" style={{ color: 'var(--cf-blue)', fontWeight: 600 }}>{C(it.cfRevenue, sym, rate)}</td>
+      <td>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+          <button className="btn-icon" title="Toggle excess pricing"
+            onClick={() => upd(it.id, 'hasExcess', !it.hasExcess)}
+            style={{ fontSize: 11, padding: '2px 5px', background: it.hasExcess ? 'var(--cf-orange-light)' : '' }}>
+            {it.hasExcess ? '📉' : '📈'}
+          </button>
+          {!isChild && <button className="btn-icon danger" title="Remove" onClick={() => onRemove(it.id)}>✕</button>}
+        </div>
+      </td>
+    </tr>
+  );
+
+  const renderExcessRow = (it, isChild = false) => {
+    if (!it.hasExcess) return null;
+    return (
+      <tr className="excess-row" key={it.id + '-excess'}>
+        <td colSpan={2} style={{ paddingLeft: isChild ? 40 : 24 }}>
+          <span style={{ fontSize: 11, fontWeight: 600, color: 'var(--cf-orange-dark)' }}>↳ EXCESS</span>
+        </td>
+        <td>
+          <input className="tbl-input" type="number" min="0" step="1"
+            placeholder="Excess qty"
+            value={it.excessQty ?? ''}
+            onChange={e => upd(it.id, 'excessQty', e.target.value === '' ? 0 : parseFloat(e.target.value))}
+            style={{ width: 60, textAlign: 'right' }} />
+        </td>
+        <td className="num">
+          <input className="tbl-input" type="number" min="0" step="1"
+            placeholder="Override price"
+            value={it.excessListPrice ?? ''}
+            onChange={e => upd(it.id, 'excessListPrice', e.target.value === '' ? null : parseFloat(e.target.value))}
+            style={{ width: 90, textAlign: 'right' }} />
+        </td>
+        <td className="num muted">{it.excess ? C(it.excess.totalList, sym, rate) : '—'}</td>
+        <td className="num muted">{it.excess ? C(it.excess.endCustomerPrice, sym, rate) : '—'}</td>
+        {config.resellerUpliftPct > 0 && <td className="num muted">{it.excess ? C(it.excess.finalInvoicePrice, sym, rate) : '—'}</td>}
+        {isReseller && <td className="num muted">{it.excess ? C(it.excess.resellerBuyPrice, sym, rate) : '—'}</td>}
+        {isReseller && <td></td>}
+        {isDist && <td className="num muted">{it.excess ? C(it.excess.distributorBuyPrice, sym, rate) : '—'}</td>}
+        {isDist && <td></td>}
+        <td className="num muted">{it.excess ? C(it.excess.cfRevenue, sym, rate) : '—'}</td>
+        <td></td>
+      </tr>
+    );
+  };
+
+  if (calcItems.length === 0) {
+    return (
+      <div className="card">
+        <div className="card-header"><h2>Line items</h2>
+          <button className="btn btn-primary btn-sm" onClick={onAddSKU}>+ Add SKU</button>
+        </div>
+        <div className="empty-state" style={{ padding: 48 }}>
+          <div style={{ fontSize: 32 }}>📋</div>
+          <p>No SKUs added yet. Click <strong>Add SKU</strong> to start building your quote.</p>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="card">
       <div className="card-header">
         <h2>Line items ({calcItems.length})</h2>
         <button className="btn btn-primary btn-sm" onClick={onAddSKU}>+ Add SKU</button>
       </div>
+
+      {/* Dependency warnings */}
+      {depWarnings.length > 0 && (
+        <div style={{ padding: '10px 16px', background: '#fef2f2', borderBottom: '1px solid #fca5a5' }}>
+          {depWarnings.map((w, i) => (
+            <div key={i} style={{ fontSize: 12, color: 'var(--danger)', marginBottom: 2 }}>
+              ⚠ <strong>{w.sku.name}</strong> requires: {w.missing.map(m => m.name).join(', ')}
+              <button className="btn btn-xs btn-secondary" style={{ marginLeft: 8, padding: '1px 6px', fontSize: 11 }}
+                onClick={() => w.missing.forEach(m => { /* App handles via onAddSKU */ })}>
+                Add missing
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+
       <div className="table-wrap">
         <table>
           <thead>
             <tr>
-              <th style={{ minWidth: 180 }}>Product</th>
+              <th style={{ minWidth: 200 }}>Product</th>
               <th>Unit</th>
-              <th style={{ width: 70 }}>Commit Qty</th>
+              <th style={{ width: 70 }}>Qty</th>
               <th className="num">List/Unit</th>
               <th className="num">Total List</th>
               <th className="num">End Customer</th>
@@ -74,76 +192,21 @@ export default function LineItemsTable({ calcItems, config, currency, onUpdate, 
             </tr>
           </thead>
           <tbody>
-            {calcItems.map(it => (
-              <React.Fragment key={it.id}>
-                <tr>
-                  <td>
-                    <div style={{ fontWeight: 600, fontSize: 13 }}>{it.sku?.name || it.customName || '—'}</div>
-                    <div style={{ fontSize: 11, color: 'var(--text-3)' }}>{it.sku?.id}</div>
-                  </td>
-                  <td className="muted">{it.sku?.unit}</td>
-                  <td>
-                    <input className="tbl-input" type="number" min="0" step="1" value={it.qty}
-                      onChange={e => upd(it.id, 'qty', parseFloat(e.target.value) || 0)}
-                      style={{ width: 60, textAlign: 'right' }} />
-                  </td>
-                  <td className="num">
-                    <input className="tbl-input" type="number" min="0" step="1"
-                      value={it.customListPrice ?? it.sku?.listPrice ?? ''}
-                      onChange={e => upd(it.id, 'customListPrice', e.target.value === '' ? null : parseFloat(e.target.value))}
-                      style={{ width: 90, textAlign: 'right' }} />
-                  </td>
-                  <td className="num">{C(it.totalList, sym, rate)}</td>
-                  <td className="num">{C(it.endCustomerPrice, sym, rate)}</td>
-                  {config.resellerUpliftPct > 0 && <td className="num cf-orange">{C(it.finalInvoicePrice, sym, rate)}</td>}
-                  {isReseller && <td className="num">{C(it.resellerBuyPrice, sym, rate)}</td>}
-                  {isReseller && <td className="num green">{Pct(it.resellerMarginPct)}</td>}
-                  {isDist && <td className="num">{C(it.distributorBuyPrice, sym, rate)}</td>}
-                  {isDist && <td className="num green">{Pct(it.distributorMarginPct)}</td>}
-                  <td className="num" style={{ color: 'var(--cf-blue)', fontWeight: 600 }}>{C(it.cfRevenue, sym, rate)}</td>
-                  <td>
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-                      <button className="btn-icon" title="Toggle excess pricing"
-                        onClick={() => upd(it.id, 'hasExcess', !it.hasExcess)}
-                        style={{ fontSize: 11, padding: '2px 5px', background: it.hasExcess ? 'var(--cf-orange-light)' : '' }}>
-                        {it.hasExcess ? '📉' : '📈'}
-                      </button>
-                      <button className="btn-icon danger" title="Remove" onClick={() => onRemove(it.id)}>✕</button>
-                    </div>
-                  </td>
-                </tr>
-                {it.hasExcess && (
-                  <tr className="excess-row">
-                    <td colSpan={2} style={{ paddingLeft: 24 }}>
-                      <span style={{ fontSize: 11, fontWeight: 600, color: 'var(--cf-orange-dark)' }}>↳ EXCESS</span>
-                    </td>
-                    <td>
-                      <input className="tbl-input" type="number" min="0" step="1"
-                        placeholder="Excess qty"
-                        value={it.excessQty ?? ''}
-                        onChange={e => upd(it.id, 'excessQty', e.target.value === '' ? 0 : parseFloat(e.target.value))}
-                        style={{ width: 60, textAlign: 'right' }} />
-                    </td>
-                    <td className="num">
-                      <input className="tbl-input" type="number" min="0" step="1"
-                        placeholder="Override price"
-                        value={it.excessListPrice ?? ''}
-                        onChange={e => upd(it.id, 'excessListPrice', e.target.value === '' ? null : parseFloat(e.target.value))}
-                        style={{ width: 90, textAlign: 'right' }} />
-                    </td>
-                    <td className="num muted">{it.excess ? C(it.excess.totalList, sym, rate) : '—'}</td>
-                    <td className="num muted">{it.excess ? C(it.excess.endCustomerPrice, sym, rate) : '—'}</td>
-                    {config.resellerUpliftPct > 0 && <td className="num muted">{it.excess ? C(it.excess.finalInvoicePrice, sym, rate) : '—'}</td>}
-                    {isReseller && <td className="num muted">{it.excess ? C(it.excess.resellerBuyPrice, sym, rate) : '—'}</td>}
-                    {isReseller && <td></td>}
-                    {isDist && <td className="num muted">{it.excess ? C(it.excess.distributorBuyPrice, sym, rate) : '—'}</td>}
-                    {isDist && <td></td>}
-                    <td className="num muted">{it.excess ? C(it.excess.cfRevenue, sym, rate) : '—'}</td>
-                    <td></td>
-                  </tr>
-                )}
-              </React.Fragment>
-            ))}
+            {parentItems.map(it => {
+              const children = childItemsByParent[it.sku?.id] || [];
+              return (
+                <React.Fragment key={it.id}>
+                  {renderRow(it, false)}
+                  {renderExcessRow(it, false)}
+                  {children.map(child => (
+                    <React.Fragment key={child.id}>
+                      {renderRow(child, true)}
+                      {renderExcessRow(child, true)}
+                    </React.Fragment>
+                  ))}
+                </React.Fragment>
+              );
+            })}
           </tbody>
           <tfoot>
             <tr>
