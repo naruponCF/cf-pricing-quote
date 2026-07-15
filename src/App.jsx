@@ -8,7 +8,7 @@ import TemplatesModal from './components/TemplatesModal.jsx';
 import ExportModal from './components/ExportModal.jsx';
 import { calcLineItem, calcTotals } from './utils/pricing.js';
 import { saveLastQuote, loadLastQuote, generateId } from './utils/storage.js';
-import { getSkuById, getChildSkus, checkDependencies, getAlignmentSource, getAlignedSkus, hasAlignment } from './data/skuCatalog.js';
+import { getSkuById, getChildSkus, checkDependencies, DEFAULT_GEO_SPLIT } from './data/skuCatalog.js';
 import { CURRENCIES } from './data/channelConfig.js';
 
 const DEFAULT_CONFIG = {
@@ -22,7 +22,6 @@ const DEFAULT_CONFIG = {
 const today = () => new Date().toISOString().split('T')[0];
 const inDays = n => new Date(Date.now() + n * 86400000).toISOString().split('T')[0];
 
-// CDN metric → source SKU ID mapping
 const CDN_REQUESTS_SKU = 'CDNTXN-REQS-MMX-GLBL-MC00';
 const CDN_DATATRANSFER_SKU = 'CDNTXN-DTRF-TBX-GLBL-MC00';
 
@@ -52,51 +51,72 @@ export default function App() {
   const calcItems = useMemo(() => items.map(it => calcLineItem(it, config)), [items, config]);
   const totals = useMemo(() => calcTotals(calcItems), [calcItems]);
 
-  // Add a single SKU
+  // Add a single SKU — uses defaultQty if available
   const addSku = useCallback((sku) => {
-    setItems(prev => [...prev, { id: generateId(), sku, skuId: sku.id, qty: 1, customListPrice: null, hasExcess: false, excessQty: 0, excessListPrice: null }]);
+    const defaultQty = sku.defaultQty ?? 1;
+    setItems(prev => [...prev, { id: generateId(), sku, skuId: sku.id, qty: defaultQty, customListPrice: null, hasExcess: false, excessQty: 0, excessListPrice: null }]);
   }, []);
 
-  // Add a parent SKU + all its children automatically
+  // Add a parent SKU + all its children automatically — uses defaultQty per SKU
   const addSkuFamily = useCallback((parentSku) => {
     const children = getChildSkus(parentSku.id);
     const newItems = [
-      { id: generateId(), sku: parentSku, skuId: parentSku.id, qty: 1, customListPrice: null, hasExcess: false, excessQty: 0, excessListPrice: null },
-      ...children.map(child => ({ id: generateId(), sku: child, skuId: child.id, qty: 1, customListPrice: null, hasExcess: false, excessQty: 0, excessListPrice: null })),
+      { id: generateId(), sku: parentSku, skuId: parentSku.id, qty: parentSku.defaultQty ?? 1, customListPrice: null, hasExcess: false, excessQty: 0, excessListPrice: null },
+      ...children.map(child => ({
+        id: generateId(), sku: child, skuId: child.id,
+        qty: child.defaultQty ?? 1,
+        customListPrice: null, hasExcess: false, excessQty: 0, excessListPrice: null,
+      })),
     ];
+
+    // For CDN: set default geo split (100% Asia)
+    // The CDN Asia geo SKU already has defaultQty: 10 from catalog
+    // Other geo SKUs have defaultQty: 0, so they stay at 0
+    // For DDoS: same — Asia geo SKU has defaultQty: 10
+
     setItems(prev => [...prev, ...newItems]);
     showToast(parentSku.name + ' added' + (children.length > 0 ? ' with ' + children.length + ' child SKUs' : ''));
   }, [showToast]);
 
-  // Update item — if the updated item is a CDN metric source, propagate to aligned SKUs
+  // Update item — handles CDN metric alignment + geo alignment
   const updateItem = useCallback((id, patch) => {
     setItems(prev => {
       let updated = prev.map(it => it.id === id ? { ...it, ...patch } : it);
-
-      // Check if the updated item is a CDN metric source
       const updatedItem = updated.find(it => it.id === id);
       if (updatedItem && patch.qty !== undefined) {
         const skuId = updatedItem.sku?.id;
 
+        // 1. CDN Requests → propagate to WAF + Argo (alignsTo: cdnRequests)
         if (skuId === CDN_REQUESTS_SKU) {
-          // Propagate qty to all SKUs aligned to cdnRequests
           updated = updated.map(it => {
             if (it.sku?.alignsTo?.metric === 'cdnRequests' && it.id !== id) {
-              return { ...it, qty: patch.qty, alignedTo: 'cdnRequests' };
+              return { ...it, qty: patch.qty };
             }
             return it;
           });
-        } else if (skuId === CDN_DATATRANSFER_SKU) {
-          // Propagate qty to all SKUs aligned to cdnDataTransfer
+        }
+
+        // 2. CDN Data Transfer (Global) → propagate to DDoS Data Transfer (Global)
+        if (skuId === CDN_DATATRANSFER_SKU) {
           updated = updated.map(it => {
             if (it.sku?.alignsTo?.metric === 'cdnDataTransfer' && it.id !== id) {
-              return { ...it, qty: patch.qty, alignedTo: 'cdnDataTransfer' };
+              return { ...it, qty: patch.qty };
+            }
+            return it;
+          });
+        }
+
+        // 3. CDN geo SKU → propagate to matching DDoS geo SKU (same geoCode)
+        if (updatedItem.sku?.geoGroup === 'cdn' && updatedItem.sku?.geoCode) {
+          const geoCode = updatedItem.sku.geoCode;
+          updated = updated.map(it => {
+            if (it.sku?.geoGroup === 'ddos' && it.sku?.geoCode === geoCode && it.id !== id) {
+              return { ...it, qty: patch.qty };
             }
             return it;
           });
         }
       }
-
       return updated;
     });
   }, []);

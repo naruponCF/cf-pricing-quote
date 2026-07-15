@@ -10,6 +10,10 @@
 //   alignsTo  → { metric: 'cdnRequests' | 'cdnDataTransfer', label: 'CDN Requests' }
 //              When set, this SKU's qty auto-syncs to the matching CDN metric's qty.
 //              Mirrors CPQ behaviour where WAF / DDoS / Argo volume align to CDN volume.
+//   geoCode  → region code for geo-based SKUs (e.g. 'ASIA', 'NAMR'). Geo SKUs with
+//              the same geoCode are aligned across products (CDN ↔ DDoS).
+//   geoGroup → 'cdn' | 'ddos' — identifies which geo distribution group this belongs to.
+//   defaultQty → default quantity when SKU is added to a quote (mirrors CPQ defaults).
 //   skuType   → Container | Usage | Excess | Add-on | Bundle | Base | Metric | Geo
 // ───────────────────────────────────────────────────────────────────────────
 
@@ -806,4 +810,42 @@ export function checkAllDependencies(skuId, currentSkuIds) {
   const req = checkDependencies(skuId, currentSkuIds);
   if (!req.ok) return req;
   return checkAnyOfDependencies(skuId, currentSkuIds);
+}
+
+// ── Geo Distribution Helpers ───────────────────────────────────────────────
+// CDN and DDoS geo SKUs are collapsed into a dropdown in the UI.
+// The dropdown shows % allocation per region. When CDN geo changes,
+// DDoS geo SKUs auto-align to match.
+
+export const GEO_REGIONS = [
+  { code: 'NAMR', name: 'North America' },
+  { code: 'EURP', name: 'Europe' },
+  { code: 'ASIA', name: 'Asia' },
+  { code: 'ANZL', name: 'AUS/NZ' },
+  { code: 'INDA', name: 'India' },
+  { code: 'LAMR', name: 'South America' },
+  { code: 'MEAF', name: 'Middle East & Africa' },
+  { code: 'KREA', name: 'Korea' },
+  { code: 'TAWN', name: 'Taiwan' },
+  { code: 'CHNA', name: 'China' },
+];
+
+// Default geo distribution: 100% Asia
+export const DEFAULT_GEO_SPLIT = { ASIA: 100 };
+
+// Get geo SKUs for a given geoGroup and region
+export function getGeoSku(geoGroup, geoCode) {
+  return SKU_CATALOG.find(s => s.geoGroup === geoGroup && s.geoCode === geoCode);
+}
+
+// Get all geo SKUs for a geoGroup
+export function getAllGeoSkus(geoGroup) {
+  return SKU_CATALOG.filter(s => s.geoGroup === geoGroup);
+}
+
+// Get the geo container SKU for a group (the parent that holds geo children)
+export function getGeoContainerSku(geoGroup) {
+  if (geoGroup === 'cdn') return getSkuById('CDNTXN-DTRF-TBX-GLBL-MC00');
+  if (geoGroup === 'ddos') return getSkuById('ADDSXN-DTRF-TBX-GLBL-MC00');
+  return null;
 }
