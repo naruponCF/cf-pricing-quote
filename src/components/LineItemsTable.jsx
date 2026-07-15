@@ -1,6 +1,6 @@
 import React from 'react';
 import { getCurrency } from '../data/channelConfig.js';
-import { getChildSkus, checkDependencies, getSkuById } from '../data/skuCatalog.js';
+import { getChildSkus, checkDependencies, getSkuById, hasAlignment, getAlignment } from '../data/skuCatalog.js';
 
 function C(n, sym, rate) {
   if (n == null || isNaN(n)) return '—';
@@ -17,7 +17,6 @@ export default function LineItemsTable({ calcItems, config, currency, onUpdate, 
 
   const upd = (id, key, val) => onUpdate(id, { [key]: val });
 
-  // Group items: parents with their children
   const allAddedIds = calcItems.map(it => it.sku?.id).filter(Boolean);
   const parentItems = calcItems.filter(it => !it.sku?.parentId);
   const childItemsByParent = {};
@@ -29,18 +28,20 @@ export default function LineItemsTable({ calcItems, config, currency, onUpdate, 
     }
   });
 
-  // Check for dependency violations
   const depWarnings = [];
   calcItems.forEach(it => {
     if (it.sku?.requires) {
       const deps = checkDependencies(it.sku.id, allAddedIds);
-      if (!deps.ok) {
-        depWarnings.push({ sku: it.sku, missing: deps.missing });
+      if (!deps.ok) depWarnings.push({ sku: it.sku, missing: deps.missing });
+    }
+    if (it.sku?.requiresAnyOf) {
+      const hasAny = it.sku.requiresAnyOf.some(reqId => allAddedIds.includes(reqId));
+      if (!hasAny) {
+        depWarnings.push({ sku: it.sku, missing: it.sku.requiresAnyOf.map(id => getSkuById(id)).filter(Boolean), anyOf: true });
       }
     }
   });
 
-  // Totals
   const totals = calcItems.reduce((acc, it) => {
     acc.list += it.totalList || 0;
     acc.endCust += it.endCustomerPrice || 0;
@@ -59,48 +60,68 @@ export default function LineItemsTable({ calcItems, config, currency, onUpdate, 
     return acc;
   }, { list: 0, endCust: 0, invoice: 0, resBuy: 0, distBuy: 0, cfRev: 0 });
 
-  const numCols = 5 + (config.resellerUpliftPct > 0 ? 1 : 0) + (isReseller ? 2 : 0) + (isDist ? 2 : 0) + 1;
-
-  const renderRow = (it, isChild = false) => (
-    <tr className={isChild ? 'child-row' : ''} style={isChild ? { background: '#fafafa' } : {}}>
-      <td style={{ paddingLeft: isChild ? 28 : 10 }}>
-        {isChild && <span style={{ color: 'var(--text-3)', marginRight: 4 }}>↳</span>}
-        <div style={{ fontWeight: isChild ? 400 : 600, fontSize: 13 }}>{it.sku?.name || it.customName || '—'}</div>
-        <div style={{ fontSize: 11, color: 'var(--text-3)' }}>{it.sku?.id}</div>
-        {it.sku?.skuType && <span style={{ fontSize: 10, color: 'var(--text-3)', background: 'var(--bg)', padding: '1px 5px', borderRadius: 3, display: 'inline-block', marginTop: 2 }}>{it.sku.skuType}</span>}
-      </td>
-      <td className="muted">{it.sku?.unit}</td>
-      <td>
-        <input className="tbl-input" type="number" min="0" step="1" value={it.qty}
-          onChange={e => upd(it.id, 'qty', parseFloat(e.target.value) || 0)}
-          style={{ width: 60, textAlign: 'right' }} />
-      </td>
-      <td className="num">
-        <input className="tbl-input" type="number" min="0" step="1"
-          value={it.customListPrice ?? it.sku?.listPrice ?? ''}
-          onChange={e => upd(it.id, 'customListPrice', e.target.value === '' ? null : parseFloat(e.target.value))}
-          style={{ width: 90, textAlign: 'right' }} />
-      </td>
-      <td className="num">{C(it.totalList, sym, rate)}</td>
-      <td className="num">{C(it.endCustomerPrice, sym, rate)}</td>
-      {config.resellerUpliftPct > 0 && <td className="num cf-orange">{C(it.finalInvoicePrice, sym, rate)}</td>}
-      {isReseller && <td className="num">{C(it.resellerBuyPrice, sym, rate)}</td>}
-      {isReseller && <td className="num green">{Pct(it.resellerMarginPct)}</td>}
-      {isDist && <td className="num">{C(it.distributorBuyPrice, sym, rate)}</td>}
-      {isDist && <td className="num green">{Pct(it.distributorMarginPct)}</td>}
-      <td className="num" style={{ color: 'var(--cf-blue)', fontWeight: 600 }}>{C(it.cfRevenue, sym, rate)}</td>
-      <td>
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-          <button className="btn-icon" title="Toggle excess pricing"
-            onClick={() => upd(it.id, 'hasExcess', !it.hasExcess)}
-            style={{ fontSize: 11, padding: '2px 5px', background: it.hasExcess ? 'var(--cf-orange-light)' : '' }}>
-            {it.hasExcess ? '📉' : '📈'}
-          </button>
-          {!isChild && <button className="btn-icon danger" title="Remove" onClick={() => onRemove(it.id)}>✕</button>}
-        </div>
-      </td>
-    </tr>
-  );
+  const renderRow = (it, isChild = false) => {
+    const aligned = it.sku?.alignsTo;
+    const isCDNMetric = it.sku?.alignmentMetric;
+    return (
+      <tr className={isChild ? 'child-row' : ''} style={isChild ? { background: '#fafafa' } : {}}>
+        <td style={{ paddingLeft: isChild ? 28 : 10 }}>
+          {isChild && <span style={{ color: 'var(--text-3)', marginRight: 4 }}>↳</span>}
+          <div style={{ fontWeight: isChild ? 400 : 600, fontSize: 13 }}>
+            {it.sku?.name || it.customName || '—'}
+            {isCDNMetric && (
+              <span style={{ fontSize: 10, fontWeight: 500, color: '#1d4ed8', marginLeft: 6, background: '#dbeafe', padding: '1px 6px', borderRadius: 3 }} title="This is a CDN alignment source metric">
+                📏 alignment source
+              </span>
+            )}
+            {aligned && (
+              <span style={{ fontSize: 10, fontWeight: 500, color: '#15803d', marginLeft: 6, background: '#dcfce7', padding: '1px 6px', borderRadius: 3 }} title={"Auto-aligned to " + aligned.label}>
+                ↔ {aligned.label}
+              </span>
+            )}
+          </div>
+          <div style={{ fontSize: 11, color: 'var(--text-3)' }}>{it.sku?.id}</div>
+          {it.sku?.skuType && <span style={{ fontSize: 10, color: 'var(--text-3)', background: 'var(--bg)', padding: '1px 5px', borderRadius: 3, display: 'inline-block', marginTop: 2 }}>{it.sku.skuType}</span>}
+        </td>
+        <td className="muted">{it.sku?.unit}</td>
+        <td>
+          <input className="tbl-input" type="number" min="0" step="1" value={it.qty}
+            onChange={e => upd(it.id, 'qty', parseFloat(e.target.value) || 0)}
+            style={{
+              width: 60, textAlign: 'right',
+              background: aligned ? '#dcfce7' : 'transparent',
+              borderColor: aligned ? '#86efac' : undefined,
+            }}
+            title={aligned ? "Auto-aligned to " + aligned.label + " — changing CDN qty will update this" : ""}
+          />
+        </td>
+        <td className="num">
+          <input className="tbl-input" type="number" min="0" step="1"
+            value={it.customListPrice ?? it.sku?.listPrice ?? ''}
+            onChange={e => upd(it.id, 'customListPrice', e.target.value === '' ? null : parseFloat(e.target.value))}
+            style={{ width: 90, textAlign: 'right' }} />
+        </td>
+        <td className="num">{C(it.totalList, sym, rate)}</td>
+        <td className="num">{C(it.endCustomerPrice, sym, rate)}</td>
+        {config.resellerUpliftPct > 0 && <td className="num cf-orange">{C(it.finalInvoicePrice, sym, rate)}</td>}
+        {isReseller && <td className="num">{C(it.resellerBuyPrice, sym, rate)}</td>}
+        {isReseller && <td className="num green">{Pct(it.resellerMarginPct)}</td>}
+        {isDist && <td className="num">{C(it.distributorBuyPrice, sym, rate)}</td>}
+        {isDist && <td className="num green">{Pct(it.distributorMarginPct)}</td>}
+        <td className="num" style={{ color: 'var(--cf-blue)', fontWeight: 600 }}>{C(it.cfRevenue, sym, rate)}</td>
+        <td>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+            <button className="btn-icon" title="Toggle excess pricing"
+              onClick={() => upd(it.id, 'hasExcess', !it.hasExcess)}
+              style={{ fontSize: 11, padding: '2px 5px', background: it.hasExcess ? 'var(--cf-orange-light)' : '' }}>
+              {it.hasExcess ? '📉' : '📈'}
+            </button>
+            {!isChild && <button className="btn-icon danger" title="Remove" onClick={() => onRemove(it.id)}>✕</button>}
+          </div>
+        </td>
+      </tr>
+    );
+  };
 
   const renderExcessRow = (it, isChild = false) => {
     if (!it.hasExcess) return null;
@@ -157,16 +178,11 @@ export default function LineItemsTable({ calcItems, config, currency, onUpdate, 
         <button className="btn btn-primary btn-sm" onClick={onAddSKU}>+ Add SKU</button>
       </div>
 
-      {/* Dependency warnings */}
       {depWarnings.length > 0 && (
         <div style={{ padding: '10px 16px', background: '#fef2f2', borderBottom: '1px solid #fca5a5' }}>
           {depWarnings.map((w, i) => (
             <div key={i} style={{ fontSize: 12, color: 'var(--danger)', marginBottom: 2 }}>
-              ⚠ <strong>{w.sku.name}</strong> requires: {w.missing.map(m => m.name).join(', ')}
-              <button className="btn btn-xs btn-secondary" style={{ marginLeft: 8, padding: '1px 6px', fontSize: 11 }}
-                onClick={() => w.missing.forEach(m => { /* App handles via onAddSKU */ })}>
-                Add missing
-              </button>
+              ⚠ <strong>{w.sku.name}</strong> requires{w.anyOf ? ' at least one of:' : ':'} {w.missing.map(m => m.name).join(', ')}
             </div>
           ))}
         </div>

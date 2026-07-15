@@ -8,7 +8,7 @@ import TemplatesModal from './components/TemplatesModal.jsx';
 import ExportModal from './components/ExportModal.jsx';
 import { calcLineItem, calcTotals } from './utils/pricing.js';
 import { saveLastQuote, loadLastQuote, generateId } from './utils/storage.js';
-import { getSkuById, getChildSkus, checkDependencies } from './data/skuCatalog.js';
+import { getSkuById, getChildSkus, checkDependencies, getAlignmentSource, getAlignedSkus, hasAlignment } from './data/skuCatalog.js';
 import { CURRENCIES } from './data/channelConfig.js';
 
 const DEFAULT_CONFIG = {
@@ -21,6 +21,10 @@ const DEFAULT_CONFIG = {
 };
 const today = () => new Date().toISOString().split('T')[0];
 const inDays = n => new Date(Date.now() + n * 86400000).toISOString().split('T')[0];
+
+// CDN metric → source SKU ID mapping
+const CDN_REQUESTS_SKU = 'CDNTXN-REQS-MMX-GLBL-MC00';
+const CDN_DATATRANSFER_SKU = 'CDNTXN-DTRF-TBX-GLBL-MC00';
 
 export default function App() {
   const saved = loadLastQuote();
@@ -64,15 +68,43 @@ export default function App() {
     showToast(parentSku.name + ' added' + (children.length > 0 ? ' with ' + children.length + ' child SKUs' : ''));
   }, [showToast]);
 
+  // Update item — if the updated item is a CDN metric source, propagate to aligned SKUs
   const updateItem = useCallback((id, patch) => {
-    setItems(prev => prev.map(it => it.id === id ? { ...it, ...patch } : it));
+    setItems(prev => {
+      let updated = prev.map(it => it.id === id ? { ...it, ...patch } : it);
+
+      // Check if the updated item is a CDN metric source
+      const updatedItem = updated.find(it => it.id === id);
+      if (updatedItem && patch.qty !== undefined) {
+        const skuId = updatedItem.sku?.id;
+
+        if (skuId === CDN_REQUESTS_SKU) {
+          // Propagate qty to all SKUs aligned to cdnRequests
+          updated = updated.map(it => {
+            if (it.sku?.alignsTo?.metric === 'cdnRequests' && it.id !== id) {
+              return { ...it, qty: patch.qty, alignedTo: 'cdnRequests' };
+            }
+            return it;
+          });
+        } else if (skuId === CDN_DATATRANSFER_SKU) {
+          // Propagate qty to all SKUs aligned to cdnDataTransfer
+          updated = updated.map(it => {
+            if (it.sku?.alignsTo?.metric === 'cdnDataTransfer' && it.id !== id) {
+              return { ...it, qty: patch.qty, alignedTo: 'cdnDataTransfer' };
+            }
+            return it;
+          });
+        }
+      }
+
+      return updated;
+    });
   }, []);
 
   const removeItem = useCallback((id) => {
     setItems(prev => {
       const item = prev.find(it => it.id === id);
       if (!item) return prev;
-      // If removing a parent, also remove its children
       if (item.sku && !item.sku.parentId) {
         const childIds = getChildSkus(item.sku.id).map(c => c.id);
         return prev.filter(it => it.id !== id && !childIds.includes(it.sku?.id));

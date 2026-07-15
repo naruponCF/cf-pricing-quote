@@ -7,7 +7,10 @@
 // Data model:
 //   parentId  → links a child SKU to its parent product (e.g. DNS Queries → Foundation DNS)
 //   requires  → array of SKU IDs that must be on the quote for this SKU to be valid
-//   skuType   → Container | Usage | Excess | Add-on | Bundle
+//   alignsTo  → { metric: 'cdnRequests' | 'cdnDataTransfer', label: 'CDN Requests' }
+//              When set, this SKU's qty auto-syncs to the matching CDN metric's qty.
+//              Mirrors CPQ behaviour where WAF / DDoS / Argo volume align to CDN volume.
+//   skuType   → Container | Usage | Excess | Add-on | Bundle | Base | Metric | Geo
 // ───────────────────────────────────────────────────────────────────────────
 
 export const CATEGORIES = [
@@ -37,6 +40,51 @@ export const SKU_CATALOG = [
   { id: 'DOMSXN-CONT-XXX-XXXX-MC00', name: 'Domains Secondary Container', category: 'Core',
     description: 'Monthly Cap container for Domains Secondary.',
     unit: 'container/mo', listPrice: 0, skuType: 'Container', parentId: 'DOMSXN-DOMS-NOS-GLBL-MC00' },
+
+  // CDN — parent product with child SKUs: Base Fee + Requests + Data Transfer (geo-based)
+  // WAF, DDoS, Argo align their volume to CDN metrics (see alignsTo field on those SKUs)
+  { id: 'CDNTXN-CONT-XXX-XXXX-AC00', name: 'CDN', category: 'Core',
+    description: 'Cloudflare CDN — global content delivery network. Parent product — child SKUs (Base Fee, Requests, Data Transfer) included automatically. WAF, DDoS, and Argo volumes auto-align to CDN metrics.',
+    unit: 'container/yr', listPrice: 0, skuType: 'Container' },
+  { id: 'CDNTXN-BASE-XXX-GLBL-MC00', name: 'CDN — Base Fee', category: 'Core',
+    description: 'CDN base fee (monthly cap). Flat monthly charge for CDN entitlement.',
+    unit: 'base/mo', listPrice: 560, skuType: 'Base', parentId: 'CDNTXN-CONT-XXX-XXXX-AC00' },
+  { id: 'CDNTXN-REQS-MMX-GLBL-MC00', name: 'CDN — Requests', category: 'Core',
+    description: 'CDN per MM Requests (monthly cap). This is the alignment metric for WAF and Argo.',
+    unit: 'MM req/mo', listPrice: 0.10, skuType: 'Metric', parentId: 'CDNTXN-CONT-XXX-XXXX-AC00',
+    alignmentMetric: 'cdnRequests' },
+  { id: 'CDNTXN-DTRF-TBX-GLBL-MC00', name: 'CDN — Data Transfer (Global)', category: 'Core',
+    description: 'CDN per TB Data Transfer, Global (monthly cap). This is the alignment metric for DDoS Data Transfer. Geo-dependent pricing — see regional children for exact per-TB rates.',
+    unit: 'TB/mo', listPrice: 15.73, skuType: 'Geo Container', parentId: 'CDNTXN-CONT-XXX-XXXX-AC00',
+    alignmentMetric: 'cdnDataTransfer' },
+  // CDN Data Transfer — regional SKUs (geo-based pricing per PRICE wiki)
+  { id: 'CDNTXN-DTRF-TBX-NAMR-MC00', name: 'CDN — Data Transfer (North America)', category: 'Core',
+    description: 'CDN per TB Data Transfer, North America.', unit: 'TB/mo', listPrice: 15.73, skuType: 'Geo', parentId: 'CDNTXN-CONT-XXX-XXXX-AC00' },
+  { id: 'CDNTXN-DTRF-TBX-EURP-MC00', name: 'CDN — Data Transfer (Europe)', category: 'Core',
+    description: 'CDN per TB Data Transfer, Europe.', unit: 'TB/mo', listPrice: 15.73, skuType: 'Geo', parentId: 'CDNTXN-CONT-XXX-XXXX-AC00' },
+  { id: 'CDNTXN-DTRF-TBX-ASIA-MC00', name: 'CDN — Data Transfer (Asia)', category: 'Core',
+    description: 'CDN per TB Data Transfer, Asia.', unit: 'TB/mo', listPrice: 19.50, skuType: 'Geo', parentId: 'CDNTXN-CONT-XXX-XXXX-AC00' },
+  { id: 'CDNTXN-DTRF-TBX-ANZL-MC00', name: 'CDN — Data Transfer (AUS/NZ)', category: 'Core',
+    description: 'CDN per TB Data Transfer, Australia/New Zealand.', unit: 'TB/mo', listPrice: 26.17, skuType: 'Geo', parentId: 'CDNTXN-CONT-XXX-XXXX-AC00' },
+  { id: 'CDNTXN-DTRF-TBX-INDA-MC00', name: 'CDN — Data Transfer (India)', category: 'Core',
+    description: 'CDN per TB Data Transfer, India.', unit: 'TB/mo', listPrice: 19.50, skuType: 'Geo', parentId: 'CDNTXN-CONT-XXX-XXXX-AC00' },
+  { id: 'CDNTXN-DTRF-TBX-LAMR-MC00', name: 'CDN — Data Transfer (South America)', category: 'Core',
+    description: 'CDN per TB Data Transfer, South America.', unit: 'TB/mo', listPrice: 19.50, skuType: 'Geo', parentId: 'CDNTXN-CONT-XXX-XXXX-AC00' },
+  { id: 'CDNTXN-DTRF-TBX-MEAF-MC00', name: 'CDN — Data Transfer (Middle East & Africa)', category: 'Core',
+    description: 'CDN per TB Data Transfer, Middle East & Africa.', unit: 'TB/mo', listPrice: 19.50, skuType: 'Geo', parentId: 'CDNTXN-CONT-XXX-XXXX-AC00' },
+  { id: 'CDNTXN-DTRF-TBX-KREA-MC00', name: 'CDN — Data Transfer (Korea)', category: 'Core',
+    description: 'CDN per TB Data Transfer, Korea.', unit: 'TB/mo', listPrice: 26.17, skuType: 'Geo', parentId: 'CDNTXN-CONT-XXX-XXXX-AC00' },
+  { id: 'CDNTXN-DTRF-TBX-TAWN-MC00', name: 'CDN — Data Transfer (Taiwan)', category: 'Core',
+    description: 'CDN per TB Data Transfer, Taiwan.', unit: 'TB/mo', listPrice: 26.17, skuType: 'Geo', parentId: 'CDNTXN-CONT-XXX-XXXX-AC00' },
+  { id: 'CDNTXN-DTRF-TBX-CHNA-MC00', name: 'CDN — Data Transfer (China)', category: 'Core',
+    description: 'CDN per TB Data Transfer, China.', unit: 'TB/mo', listPrice: 19.50, skuType: 'Geo', parentId: 'CDNTXN-CONT-XXX-XXXX-AC00' },
+  // CDN Excess (overage beyond monthly cap)
+  { id: 'CDNTXN-REQS-MMX-GLBL-ME00', name: 'CDN — Requests Excess', category: 'Core',
+    description: 'CDN per MM Requests excess price (overage beyond monthly cap).',
+    unit: 'MM req/mo', listPrice: 0.10, skuType: 'Excess', parentId: 'CDNTXN-CONT-XXX-XXXX-AC00' },
+  { id: 'CDNTXN-DTRF-TBX-GLBL-ME00', name: 'CDN — Data Transfer Excess', category: 'Core',
+    description: 'CDN per TB Data Transfer excess price (overage beyond monthly cap, global).',
+    unit: 'TB/mo', listPrice: 15.73, skuType: 'Excess', parentId: 'CDNTXN-CONT-XXX-XXXX-AC00' },
 
   // Foundation DNS — parent product with child SKUs for Queries + Records
   { id: 'FNDNXN-CONT-XXX-XXXX-AC00', name: 'Foundation DNS', category: 'Core',
@@ -101,8 +149,9 @@ export const SKU_CATALOG = [
   //  APPLICATION SECURITY & PERFORMANCE
   // ═══════════════════════════════════════════════════════════════════════════
   { id: 'WAD-XN-CONT-XXX-XXXX-MC00', name: 'Web Attack Detection (WAF)', category: 'Application Security & Performance',
-    description: 'Consolidated WAF SKU — includes OWASP ruleset, custom rules, rate limiting, payload inspection. Replaces legacy WAF + Rate Limiting SKUs.',
-    unit: 'domain/mo', listPrice: 200, skuType: 'Usage', requires: ['DOMPXN-DOMP-NOS-GLBL-MC00'] },
+    description: 'Consolidated WAF SKU — includes OWASP ruleset, custom rules, rate limiting, payload inspection. Volume auto-aligns to CDN Requests.',
+    unit: 'domain/mo', listPrice: 200, skuType: 'Usage', requires: ['DOMPXN-DOMP-NOS-GLBL-MC00'],
+    alignsTo: { metric: 'cdnRequests', label: 'CDN Requests' } },
   { id: 'WAD-XN-CONT-XXX-XXXX-AC00', name: 'WAF Container', category: 'Application Security & Performance',
     description: 'Annual Cap container for WAF.',
     unit: 'container/yr', listPrice: 0, skuType: 'Container', parentId: 'WAD-XN-CONT-XXX-XXXX-MC00' },
@@ -169,8 +218,9 @@ export const SKU_CATALOG = [
     unit: 'GB/mo', listPrice: 5, skuType: 'Add-on' },
 
   { id: 'SSARXN-CONT-XXX-XXXX-MC00', name: 'Smart Shield Argo (formerly Argo Smart Routing)', category: 'Application Security & Performance',
-    description: 'Tiered smart routing — optimizes routes across Cloudflare backbone for lower latency. Per domain.',
-    unit: 'domain/mo', listPrice: 200, skuType: 'Usage', requires: ['DOMPXN-DOMP-NOS-GLBL-MC00'] },
+    description: 'Tiered smart routing — optimizes routes across Cloudflare backbone for lower latency. Volume auto-aligns to CDN Requests.',
+    unit: 'domain/mo', listPrice: 200, skuType: 'Usage', requires: ['DOMPXN-DOMP-NOS-GLBL-MC00'],
+    alignsTo: { metric: 'cdnRequests', label: 'CDN Requests' } },
   { id: 'SSADXN-CONT-XXX-XXXX-MC00', name: 'Smart Shield Advanced', category: 'Application Security & Performance',
     description: 'Intermediate caching layer between edge and origin — reduces origin load. Available in CPQv2 only.',
     unit: 'domain/mo', listPrice: 300, skuType: 'Usage', requires: ['DOMPXN-DOMP-NOS-GLBL-MC00'] },
@@ -193,9 +243,49 @@ export const SKU_CATALOG = [
     description: 'Virtual queueing to protect origin from traffic spikes. 1 included with Business plan; Enterprise per room.',
     unit: 'room/mo', listPrice: 250, skuType: 'Usage', requires: ['DOMPXN-DOMP-NOS-GLBL-MC00'] },
 
-  { id: 'DDOSXN-CONT-XXX-XXXX-MC00', name: 'Advanced DDoS', category: 'Application Security & Performance',
-    description: 'Advanced DDoS protection — L7 DDoS attack mitigation with custom rules and realtime analytics.',
-    unit: 'domain/mo', listPrice: 100, skuType: 'Usage', requires: ['DOMPXN-DOMP-NOS-GLBL-MC00'] },
+  // Advanced DDoS — parent with child SKUs: Base Fee + Data Transfer (geo-based)
+  // DDoS Data Transfer volume auto-aligns to CDN Data Transfer (per PRICE wiki)
+  { id: 'DDOSXN-CONT-XXX-XXXX-AC00', name: 'Advanced DDoS', category: 'Application Security & Performance',
+    description: 'Advanced DDoS protection — L7 DDoS attack mitigation with custom rules and realtime analytics. Parent product — child SKUs (Base Fee + Data Transfer) included automatically. Data Transfer volume auto-aligns to CDN Data Transfer. Requires CDN, Core, or Data Transfer on the same contract.',
+    unit: 'container/yr', listPrice: 0, skuType: 'Container',
+    requiresAnyOf: ['CDNTXN-CONT-XXX-XXXX-AC00', 'DOMPXN-DOMP-NOS-GLBL-MC00'] },
+  { id: 'DDOSXN-BASE-XXX-GLBL-MC00', name: 'Advanced DDoS — Base Fee', category: 'Application Security & Performance',
+    description: 'Advanced DDoS base fee (monthly cap). Flat monthly charge.',
+    unit: 'base/mo', listPrice: 1400, skuType: 'Base', parentId: 'DDOSXN-CONT-XXX-XXXX-AC00' },
+  { id: 'DDOSXN-DTRF-TBX-GLBL-MC00', name: 'Advanced DDoS — Data Transfer (Global)', category: 'Application Security & Performance',
+    description: 'Advanced DDoS per TB Data Transfer (monthly cap). Volume auto-aligns to CDN Data Transfer.',
+    unit: 'TB/mo', listPrice: 7.00, skuType: 'Geo Container', parentId: 'DDOSXN-CONT-XXX-XXXX-AC00',
+    alignsTo: { metric: 'cdnDataTransfer', label: 'CDN Data Transfer' } },
+  // DDoS Data Transfer — regional SKUs
+  { id: 'DDOSXN-DTRF-TBX-NAMR-MC00', name: 'Advanced DDoS — Data Transfer (North America)', category: 'Application Security & Performance',
+    description: 'Advanced DDoS per TB, North America.', unit: 'TB/mo', listPrice: 7.00, skuType: 'Geo', parentId: 'DDOSXN-CONT-XXX-XXXX-AC00' },
+  { id: 'DDOSXN-DTRF-TBX-EURP-MC00', name: 'Advanced DDoS — Data Transfer (Europe)', category: 'Application Security & Performance',
+    description: 'Advanced DDoS per TB, Europe.', unit: 'TB/mo', listPrice: 7.00, skuType: 'Geo', parentId: 'DDOSXN-CONT-XXX-XXXX-AC00' },
+  { id: 'DDOSXN-DTRF-TBX-ASIA-MC00', name: 'Advanced DDoS — Data Transfer (Asia)', category: 'Application Security & Performance',
+    description: 'Advanced DDoS per TB, Asia.', unit: 'TB/mo', listPrice: 9.80, skuType: 'Geo', parentId: 'DDOSXN-CONT-XXX-XXXX-AC00' },
+  { id: 'DDOSXN-DTRF-TBX-ANZL-MC00', name: 'Advanced DDoS — Data Transfer (AUS/NZ)', category: 'Application Security & Performance',
+    description: 'Advanced DDoS per TB, AUS/NZ.', unit: 'TB/mo', listPrice: 9.80, skuType: 'Geo', parentId: 'DDOSXN-CONT-XXX-XXXX-AC00' },
+  { id: 'DDOSXN-DTRF-TBX-INDA-MC00', name: 'Advanced DDoS — Data Transfer (India)', category: 'Application Security & Performance',
+    description: 'Advanced DDoS per TB, India.', unit: 'TB/mo', listPrice: 9.80, skuType: 'Geo', parentId: 'DDOSXN-CONT-XXX-XXXX-AC00' },
+  { id: 'DDOSXN-DTRF-TBX-LAMR-MC00', name: 'Advanced DDoS — Data Transfer (South America)', category: 'Application Security & Performance',
+    description: 'Advanced DDoS per TB, South America.', unit: 'TB/mo', listPrice: 9.80, skuType: 'Geo', parentId: 'DDOSXN-CONT-XXX-XXXX-AC00' },
+  { id: 'DDOSXN-DTRF-TBX-MEAF-MC00', name: 'Advanced DDoS — Data Transfer (Middle East & Africa)', category: 'Application Security & Performance',
+    description: 'Advanced DDoS per TB, Middle East & Africa.', unit: 'TB/mo', listPrice: 9.80, skuType: 'Geo', parentId: 'DDOSXN-CONT-XXX-XXXX-AC00' },
+  { id: 'DDOSXN-DTRF-TBX-KREA-MC00', name: 'Advanced DDoS — Data Transfer (Korea)', category: 'Application Security & Performance',
+    description: 'Advanced DDoS per TB, Korea.', unit: 'TB/mo', listPrice: 12.25, skuType: 'Geo', parentId: 'DDOSXN-CONT-XXX-XXXX-AC00' },
+  { id: 'DDOSXN-DTRF-TBX-TAWN-MC00', name: 'Advanced DDoS — Data Transfer (Taiwan)', category: 'Application Security & Performance',
+    description: 'Advanced DDoS per TB, Taiwan.', unit: 'TB/mo', listPrice: 12.25, skuType: 'Geo', parentId: 'DDOSXN-CONT-XXX-XXXX-AC00' },
+  { id: 'DDOSXN-DTRF-TBX-CHNA-MC00', name: 'Advanced DDoS — Data Transfer (China)', category: 'Application Security & Performance',
+    description: 'Advanced DDoS per TB, China.', unit: 'TB/mo', listPrice: 9.80, skuType: 'Geo', parentId: 'DDOSXN-CONT-XXX-XXXX-AC00' },
+  // DDoS Excess
+  { id: 'DDOSXN-DTRF-TBX-GLBL-ME00', name: 'Advanced DDoS — Data Transfer Excess', category: 'Application Security & Performance',
+    description: 'Advanced DDoS per TB Data Transfer excess (overage beyond monthly cap).',
+    unit: 'TB/mo', listPrice: 7.00, skuType: 'Excess', parentId: 'DDOSXN-CONT-XXX-XXXX-AC00' },
+
+  // Legacy Advanced DDoS (standalone, renewal only)
+  { id: 'DDOSXN-CONT-XXX-XXXX-MC00-LEGACY', name: 'Advanced DDoS (Legacy — Standalone)', category: 'Application Security & Performance',
+    description: 'Legacy standalone Advanced DDoS SKU. Renewal Only — migrate to parented DDoS with Data Transfer.',
+    unit: 'domain/mo', listPrice: 100, skuType: 'Usage' },
 
   { id: 'DLOCXN-CONT-XXX-XXXX-MC00', name: 'Data Localization Suite', category: 'Application Security & Performance',
     description: 'Regional Services — data stays in designated geographies. Replaces Regional Services. Per domain.',
@@ -671,4 +761,49 @@ export function getFamilySkus(parentId) {
   if (!parent) return [];
   const children = getChildSkus(parentId);
   return [parent, ...children];
+}
+
+// ── CDN Volume Alignment ───────────────────────────────────────────────────
+// In CPQ, WAF / DDoS / Argo volumes auto-align to CDN metrics.
+// This mirrors that behaviour: when CDN Requests or CDN Data Transfer qty
+// changes, all SKUs with alignsTo matching that metric are auto-updated.
+
+// Get all SKUs that align to a given CDN metric
+export function getAlignedSkus(metric) {
+  return SKU_CATALOG.filter(s => s.alignsTo?.metric === metric);
+}
+
+// Find the CDN metric SKU IDs that provide the alignment source
+export function getAlignmentSource(metric) {
+  if (metric === 'cdnRequests') return 'CDNTXN-REQS-MMX-GLBL-MC00';
+  if (metric === 'cdnDataTransfer') return 'CDNTXN-DTRF-TBX-GLBL-MC00';
+  return null;
+}
+
+// Check if a SKU aligns to any CDN metric
+export function hasAlignment(skuId) {
+  const sku = getSkuById(skuId);
+  return !!(sku && sku.alignsTo);
+}
+
+// Get alignment info for a SKU
+export function getAlignment(skuId) {
+  const sku = getSkuById(skuId);
+  return sku?.alignsTo || null;
+}
+
+// Check requiresAnyOf (at least one of the listed SKUs must be on the quote)
+export function checkAnyOfDependencies(skuId, currentSkuIds) {
+  const sku = getSkuById(skuId);
+  if (!sku || !sku.requiresAnyOf) return { ok: true, missing: [] };
+  const hasAny = sku.requiresAnyOf.some(reqId => currentSkuIds.includes(reqId));
+  const missing = hasAny ? [] : sku.requiresAnyOf.map(id => getSkuById(id)).filter(Boolean);
+  return { ok: hasAny, missing };
+}
+
+// Unified dependency check (handles both `requires` and `requiresAnyOf`)
+export function checkAllDependencies(skuId, currentSkuIds) {
+  const req = checkDependencies(skuId, currentSkuIds);
+  if (!req.ok) return req;
+  return checkAnyOfDependencies(skuId, currentSkuIds);
 }
